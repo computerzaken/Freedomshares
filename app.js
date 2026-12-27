@@ -296,45 +296,35 @@ function G(p){
 
 function FS_SOLVE(L){
   // L: [{i:inkomen, f:factor 0..1, M:maximum netto bijdrage of null}]
-  // Geeft {fe:[effectieve factoren], W:waarde van 1 share, ok:boolean, capped:[boolean]}
+  // Stappen 0 t/m 4 van het algoritme. Geeft {fe:[Fi], W, ok, capped:[bool]}
   const n=L.length;
-  const X=L.map(function(x){const Mr=(x.M===null||x.M===undefined||x.M===''||isNaN(+x.M))?Infinity:Math.max(0,+x.M);return{I:+x.i||0,f:+x.f||0,M:Mr};});
+  const X=L.map(function(x){return{I:Math.max(0,+x.i||0),f:Math.min(1,Math.max(0,+x.f||0)),M:(x.M===null||x.M===undefined||x.M===''||isNaN(+x.M))?null:Math.max(0,+x.M)};});
   const plain=function(ok){return{fe:X.map(function(x){return x.f;}),W:null,ok:ok,capped:X.map(function(){return false;})};};
   if(!n)return plain(true);
-  if(!X.some(function(x){return isFinite(x.M);}))return plain(true);
-  const T=function(w){let s=0;for(let k=0;k<n;k++){s+=Math.min(X[k].f*(X[k].I-w),X[k].M);}return s;};
-  const incs=Array.from(new Set(X.map(function(x){return x.I;}))).sort(function(a,b){return a-b;});
-  let W=null;
-  const scale=1+X.reduce(function(s,x){return s+Math.abs(x.I)+(isFinite(x.M)?x.M:0);},0);
+  const A=X.filter(function(x){return x.f>0;});
+  if(!A.some(function(x){return x.M!==null;}))return plain(true);
+  const maxI=Math.max.apply(null,X.map(function(x){return x.I;}));
+  A.forEach(function(x){if(x.M===null)x.M=maxI;});
+  const T=function(w){let s=0;for(let k=0;k<A.length;k++){s+=Math.min(A[k].f*(A[k].I-w),A[k].M);}return s;};
+  const scale=1+A.reduce(function(s,x){return s+x.I+x.M;},0);
   const eps=1e-9*scale;
-  if(T(incs[0])<=eps){W=incs[0];}
-  else{
-    let p=incs[0],q=incs[0],k=0;
-    for(k=0;k<incs.length-1;k++){
-      if(T(incs[k+1])<=eps){p=incs[k];q=incs[k+1];break;}
-    }
-    if(k>=incs.length-1){return plain(false);}
-    if(Math.abs(T(q))<=eps){W=q;}
-    else{
-      for(let it=0;it<300;it++){
-        let klaar=true;
-        for(let j=0;j<n;j++){const x=X[j];if(!(x.f*(x.I-p)<=x.M||x.f*(x.I-q)>=x.M)){klaar=false;break;}}
-        if(klaar)break;
-        const s=(p+q)/2;const ts=T(s);
-        if(Math.abs(ts)<=eps){W=s;break;}
-        if(ts<0)q=s;else p=s;
-      }
-      if(W===null){
-        const mid=(p+q)/2;let sf=0,sfi=0,sm=0;
-        for(let j=0;j<n;j++){const x=X[j];if(x.f*(x.I-mid)<=x.M){sf+=x.f;sfi+=x.f*x.I;}else{sm+=x.M;}}
-        if(!(sf>0))return plain(false);
-        W=(sfi+sm)/sf;
-      }
-    }
+  const ws=A.map(function(x){return x.I-x.M/x.f;}).sort(function(a,b){return a-b;});
+  const tw=ws.map(T);
+  let W;
+  if(tw.every(function(t){return t>=-eps;})){
+    let sf=0,sfi=0;for(let k=0;k<A.length;k++){sf+=A[k].f;sfi+=A[k].f*A[k].I;}
+    W=sfi/sf;
+  }else{
+    let p=-1;for(let k=0;k<ws.length;k++){if(tw[k]>eps)p=k;}
+    if(p<0||p>=ws.length-1)return plain(false);
+    const wp=ws[p],wn=ws[p+1],tp=tw[p],tn=tw[p+1];
+    W=(Math.abs(tn)<=eps)?wn:(tp*wn-tn*wp)/(tp-tn);
   }
   if(!isFinite(W)||Math.abs(T(W))>1e-6*scale)return plain(false);
-  const capped=X.map(function(x){return isFinite(x.M)&&x.f*(x.I-W)>x.M*(1+1e-12)+1e-12;});
-  const fe=X.map(function(x,j){return capped[j]?x.M/(x.I-W):x.f;});
+  const capped=[];
+  const fe=X.map(function(x,j){
+    if(!(x.f>0)||x.I<=W){capped[j]=false;return x.f;}
+    const Mi=(x.M===null)?maxI:x.M;const v=Math.min(x.f,Mi/(x.I-W));capped[j]=v<x.f*(1-1e-12);return v;});
   return{fe:fe,W:W,ok:true,capped:capped};
 }
 function CS(){
@@ -350,7 +340,7 @@ function CS(){
   const avg=all.length?Math.round(all.reduce((s,m)=>s+m.i,0)/all.length):0;
   $('st-l').textContent=mbrs.length+1;
   $('pst').innerHTML=[{l:'Leden',v:comp.length,c:'#5b4fa8'},{l:'Totale inleg',v:'€'+pool.toLocaleString('nl-NL',{minimumFractionDigits:2,maximumFractionDigits:2}),c:'#1a7a6e'},{l:'Waarde 1 share (100%)',v:'€'+wsh.toLocaleString('nl-NL',{minimumFractionDigits:2,maximumFractionDigits:2}),c:'#2d5a27'},{l:'Gemiddeld inkomen',v:'€'+avg.toLocaleString('nl-NL'),c:'#c17f24'}].map(s=>`<div class="card" style="text-align:center;padding:8px 5px;"><div style="font-family:'Lora',serif;font-size:14px;font-weight:700;color:${s.c};">${s.v}</div><div style="font-size:9px;color:var(--mu);">${s.l}</div></div>`).join('');
-  if(!document.getElementById('fs-uitleg')){$('pst').insertAdjacentHTML('afterend','<div id="fs-uitleg" style="font-size:11px;color:var(--mu);text-align:center;margin-top:4px;">Jouw percentage × waarde van 1 share = wat jij ontvangt</div>');}  
+  if(!document.getElementById('fs-uitleg')){$('pst').insertAdjacentHTML('afterend','<div id="fs-uitleg" style="font-size:11px;color:var(--mu);text-align:center;margin:4px 0 10px;">Jouw percentage × waarde van 1 share = wat jij ontvangt</div>');}  
   RS(me,comp,pool,avg,totpct);
 }
 function SF(v){fx=v;$('pr').style.display=v?'none':'block';$('fr').style.display=v?'block':'none';$('pb1').className='tb'+(v?'':' on');$('pb2').className='tb'+(v?' on':'');CS();}
@@ -358,10 +348,19 @@ function ST(i){[0,1,2].forEach(j=>{$('tab'+j).style.display=j===i?'block':'none'
 function RS(me,comp,pool,avg,totpct){
   const nt=me.nt,na=Math.abs(nt),g=nt>=0?'#2d5a27':'#888';
   $('tab0').innerHTML=`<div class="card" style="margin-bottom:10px;"><div style="text-align:center;margin-bottom:11px;"><div style="font-size:22px;margin-bottom:3px;">${nt>=0?'🌱':'💛'}</div><h2 style="font-size:14px;color:${g};">${!me.i?'Vul je inkomen in':''}</h2></div><div style="display:flex;gap:6px;margin-bottom:9px;"><div style="flex:1;border-radius:10px;padding:10px 6px;text-align:center;background:var(--cl);"><div style="font-size:9px;color:var(--mu);margin-bottom:1px;">Jij geeft</div><div style="font-family:'Lora',serif;font-size:16px;font-weight:700;color:var(--co);">↑ €${me.cn.toLocaleString('nl-NL',{minimumFractionDigits:2,maximumFractionDigits:2})}</div></div><div style="flex:1;border-radius:10px;padding:10px 6px;text-align:center;background:var(--gl);"><div style="font-size:9px;color:var(--mu);margin-bottom:1px;">Jij ontvangt</div><div style="font-family:'Lora',serif;font-size:16px;font-weight:700;color:var(--g);">↓ €${me.rc.toLocaleString('nl-NL',{minimumFractionDigits:2,maximumFractionDigits:2})}</div></div></div><div style="border-radius:10px;padding:12px;text-align:center;background:${nt>=0?'var(--gl)':'var(--cl)'};"><div style="font-size:9px;color:var(--mu);text-transform:uppercase;letter-spacing:1px;margin-bottom:2px;">Saldo</div><div style="font-family:'Lora',serif;font-size:28px;font-weight:700;color:${g};">${nt>=0?'+':'−'}€${na.toLocaleString('nl-NL',{minimumFractionDigits:2,maximumFractionDigits:2})}</div><div style="font-size:10px;color:var(--mu);margin-top:1px;">per maand</div></div>${me.capped?`<div style="font-size:11px;color:var(--mu);margin-top:8px;text-align:center;">Je maximum (€${me.mx.toLocaleString('nl-NL',{minimumFractionDigits:2,maximumFractionDigits:2})}) is bereikt. Je effectieve percentage is ${Number((me.fe*100).toFixed(2)).toLocaleString('nl-NL',{minimumFractionDigits:2,maximumFractionDigits:2})}% (ingevoerd: ${Number((me.fo*100).toFixed(2)).toLocaleString('nl-NL')}%).</div>`:''}${me.nofit?'<div style="font-size:11px;color:var(--co);margin-top:8px;text-align:center;">De maxima konden niet worden toegepast. Er is berekend zonder maximum.</div>':''}</div>`;
-  $('tab1').innerHTML=`<div class="card"><h3 style="font-size:13px;margin-bottom:8px;">Alle ${comp.length} deelnemers</h3><table style="width:100%;border-collapse:collapse;font-size:11px;"><thead><tr style="background:#f8f5f0;font-size:8px;text-transform:uppercase;color:var(--mu);">${['Naam','Inkomen','Bijdrage','Inleg %','FreedomShares','Saldo'].map((h,i)=>`<th style="padding:3px 5px;text-align:${i?'right':'left'};">${h}</th>`).join('')}</tr></thead><tbody>${[...comp].sort((a,b)=>a.i-b.i).map(m=>{
-    const pct=m.p!==undefined?m.p:(m.me?Math.round(myPct*100):10);const F2p=v=>Number(Number(v).toFixed(2)).toLocaleString('nl-NL',{maximumFractionDigits:2});const pet=F2p(m.capped?m.fe*100:pct);
-    const f=v=>Number(v.toFixed(2)).toLocaleString('nl-NL',{minimumFractionDigits:2,maximumFractionDigits:2});
-    return`<tr style="background:${m.me?'var(--gl)':'transparent'};border-bottom:1px solid var(--br);"><td style="padding:5px;font-weight:${m.me?600:400};">${m.n}${m.me?' ⬅':''}</td><td style="text-align:right;padding:5px;">€${m.i.toLocaleString('nl-NL')}</td><td style="text-align:right;padding:5px;">€${f(m.cn)}</td><td style="text-align:right;padding:5px;">${pet}%${m.capped?`<div style="font-size:8px;color:var(--mu);">ingevoerd ${F2p(pct)}%</div>`:''}</td><td style="text-align:right;padding:5px;">${pet}</td><td style="text-align:right;padding:5px;">${m.nt>=0?'+':'−'}€${f(Math.abs(m.nt))}</td></tr>`;}).join('')}<tr).join('')}<tr style="border-top:2px solid var(--br);font-weight:700;"><td style="padding:5px;font-size:8px;color:var(--mu);">TOTAAL</td><td style="text-align:right;padding:5px;">€${comp.reduce((s,m)=>s+m.i,0).toLocaleString('nl-NL')}</td><td style="text-align:right;padding:5px;">€${Number(pool.toFixed(2)).toLocaleString('nl-NL',{minimumFractionDigits:2,maximumFractionDigits:2})}</td><td></td><td style="text-align:right;padding:5px;">${Number((totpct*100).toFixed(2)).toLocaleString('nl-NL',{maximumFractionDigits:2})}</td><td style="text-align:right;padding:5px;color:#2d5a27;">€0,00</td></tr></tbody></table><div style="font-size:10px;color:var(--mu);margin-top:6px;padding:0 4px;">+ je ontvangt meer dan je geeft &nbsp;·&nbsp; − je draagt bij aan anderen</div></div>`;
+  const F2p=v=>Number(Number(v).toFixed(2)).toLocaleString('nl-NL',{maximumFractionDigits:2});
+  const f2=v=>Number(v.toFixed(2)).toLocaleString('nl-NL',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const cols=['Naam','Inkomen','Bijdrage','FreedomShares %','Maximum','Saldo'];
+  const th=(h,i)=>`<th style="padding:4px 3px;text-align:${i?'right':'left'};font-weight:600;white-space:normal;">${h}</th>`;
+  const rows=[...comp].sort((a,b)=>a.i-b.i).map(m=>{
+    const pct=m.p!==undefined?m.p:(m.me?Math.round(myPct*100):10);
+    const pet=F2p(m.capped?m.fe*100:pct);
+    const ing=m.capped?`<div style="font-size:9px;color:var(--mu);">ingevoerd ${F2p(pct)}%</div>`:'';
+    const mx=(m.mx===null||m.mx===undefined)?'–':'€'+f2(m.mx);
+    const td=(t,x)=>`<td style="text-align:right;padding:7px 3px;${x||''}">${t}</td>`;
+    return `<tr style="background:${m.me?'var(--gl)':'transparent'};border-bottom:1px solid var(--br);"><td style="padding:7px 3px;font-weight:${m.me?600:400};white-space:normal;min-width:64px;">${m.n}${m.me?' ⬅':''}</td>${td('€'+m.i.toLocaleString('nl-NL'))}${td('€'+f2(m.cn))}${td(pet+'%'+ing)}${td(mx,'color:'+((m.mx===null||m.mx===undefined)?'var(--mu)':'inherit')+';')}${td((m.nt>=0?'+':'−')+'€'+f2(Math.abs(m.nt)),'font-weight:600;color:'+(m.nt>=0?'#2d5a27':'#888')+';')}</tr>`;}).join('');
+  const tot=Number((totpct*100).toFixed(2)).toLocaleString('nl-NL',{maximumFractionDigits:2});
+  $('tab1').innerHTML=`<div class="card" style="padding:14px 6px;"><h3 style="font-size:13px;margin:0 4px 8px;">Alle ${comp.length} deelnemers</h3><div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:10.5px;white-space:nowrap;"><thead><tr style="background:#f8f5f0;font-size:8px;text-transform:uppercase;color:var(--mu);">${cols.map(th).join('')}</tr></thead><tbody>${rows}<tr style="border-top:2px solid var(--br);font-weight:700;"><td style="padding:7px 3px;font-size:8px;color:var(--mu);">TOTAAL</td><td style="text-align:right;padding:7px 3px;">€${comp.reduce((s,m)=>s+m.i,0).toLocaleString('nl-NL')}</td><td style="text-align:right;padding:7px 3px;">€${f2(pool)}</td><td style="text-align:right;padding:7px 3px;">${tot}</td><td></td><td style="text-align:right;padding:7px 3px;color:#2d5a27;">€0,00</td></tr></tbody></table></div><div style="font-size:10px;color:var(--mu);margin:8px 4px 0;">+ je ontvangt meer dan je geeft &nbsp;·&nbsp; − je draagt bij aan anderen</div></div>`;
   $('tab2').innerHTML=`<div class="card" style="margin-bottom:10px;"><h3 style="font-size:13px;margin-bottom:10px;">👥 Deelnemer toevoegen</h3><div style="display:grid;grid-template-columns:2fr 2fr 1fr 1fr auto;gap:6px;align-items:end;"><div><label style="font-size:8px;font-weight:600;text-transform:uppercase;color:var(--mu);display:block;margin-bottom:3px;">Naam</label><input id="nn" placeholder="Sara" onkeydown="if(event.key==='Enter')AM()" style="width:100%;padding:6px 9px;border:1px solid var(--br);border-radius:7px;font-size:13px;background:var(--w);color:var(--tx);"></div><div><label style="font-size:8px;font-weight:600;text-transform:uppercase;color:var(--mu);display:block;margin-bottom:3px;">Inkomen/mnd</label><div style="position:relative;"><span style="position:absolute;left:7px;top:50%;transform:translateY(-50%);font-weight:700;color:var(--g);font-size:11px;">€</span><input id="ni" type="number" placeholder="2500" onkeydown="if(event.key==='Enter')AM()" style="width:100%;padding:6px 7px 6px 18px;border:1px solid var(--br);border-radius:7px;font-size:13px;background:var(--w);color:var(--tx);"></div></div><div><label style="font-size:8px;font-weight:600;text-transform:uppercase;color:var(--mu);display:block;margin-bottom:3px;">Bijdrage %</label><input id="np" type="number" placeholder="10" min="0" max="100" style="width:100%;padding:6px 7px;border:1px solid var(--br);border-radius:7px;font-size:12px;background:var(--w);color:var(--tx);"></div><div><label style="font-size:8px;font-weight:600;text-transform:uppercase;color:var(--mu);display:block;margin-bottom:3px;">Max. €</label><input id="nx" type="number" min="0" placeholder="optioneel" style="width:100%;padding:6px 7px;border:1px solid var(--br);border-radius:7px;font-size:12px;background:var(--w);color:var(--tx);"></div><button onclick="AM()" style="background:var(--g);color:#fff;padding:6px 10px;border-radius:7px;font-size:13px;font-weight:600;height:33px;border:none;cursor:pointer;">+</button></div></div><div class="card"><div style="display:flex;justify-content:space-between;margin-bottom:8px;"><h3 style="font-size:13px;">${mbrs.length} leden</h3><span style="font-size:11px;color:var(--mu);">Gem.ink: <strong style="color:var(--g);">€${avg.toLocaleString('nl-NL')}</strong></span></div><div style="display:flex;flex-direction:column;gap:4px;">${[...comp].sort((a,b)=>a.i-b.i).map(m=>{const cl=m;return`<div style="display:grid;grid-template-columns:auto 1fr auto auto;gap:7px;align-items:center;padding:7px 9px;border-radius:9px;background:#f8f5f0;border:1px solid var(--br);"><div style="width:26px;height:26px;border-radius:50%;background:hsl(${m.i/30},40%,55%);display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:700;color:#fff;">${(m.n||'').split(' ').map(w=>w[0]).join('').slice(0,2)}</div><div><div style="font-size:12px;font-weight:500;">${m.n}</div><div style="font-size:10px;color:var(--mu);">€${m.i.toLocaleString('nl-NL')}/mnd</div></div><div style="text-align:right;"><div style="font-size:8px;color:var(--mu);">Saldo</div><div style="font-size:10px;font-weight:600;color:${cl.nt>=0?'#2d5a27':'#888'};">${cl.nt>=0?'+':'−'}€${Number(Math.abs(cl.nt).toFixed(2)).toLocaleString('nl-NL',{minimumFractionDigits:2,maximumFractionDigits:2})}</div></div>${m.me?'<span style="width:22px;"></span>':(currentUser.toLowerCase()==='melle'||m.n.toLowerCase()===currentUser.toLowerCase())?`<button onclick="RM(${m.dbId||m.id},'${m.n}')" style="width:22px;height:22px;border-radius:50%;background:var(--w);color:var(--co);font-size:13px;border:1px solid var(--br);cursor:pointer;">×</button>`:'<span style="width:22px;"></span>'}</div>`;}).join('')}</div>${currentUser!=='Demo'?'<div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--br);text-align:center;"><button onclick="SELF_REMOVE()" style="background:none;border:1px solid var(--co);color:var(--co);border-radius:8px;padding:6px 14px;font-size:12px;cursor:pointer;">Mijn account verwijderen</button></div>':''}</div>`;
 }
 function AM(){const n=($('nn')||{}).value||'',i=+($('ni')||{}).value||0,pv=$('np');const p=pv&&pv.value?+pv.value:undefined;if(!n.trim()||!i)return;const nxe=$('nx');const mx=(nxe&&nxe.value!=='')?+nxe.value:null;mbrs.push({id:++nid,n:n.trim(),i,p,mx});CS();}
